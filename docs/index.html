@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASCII New Year QR Tree</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Use Inter for HUD controls and clean monospace for the ASCII grid */
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@700&display=swap');
+
+    :root {
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #05070c;
+      color: #e6edf7;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    #stage-wrap {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 42%, #0c1220 0%, #05070c 72%, #020306 100%);
+    }
+
+    canvas#ascii-canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      cursor: pointer;
+      image-rendering: pixelated;
+    }
+
+    .hud-glass {
+      background: rgba(10, 14, 24, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    .hud-btn {
+      transition: transform 140ms ease, background-color 160ms ease, border-color 160ms ease;
+    }
+
+    .hud-btn:hover {
+      background-color: rgba(30, 41, 59, 0.85);
+      border-color: rgba(148, 163, 184, 0.32);
+    }
+
+    .hud-btn:active {
+      transform: scale(0.97);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <canvas id="ascii-canvas" aria-label="ASCII New Year QR Tree simulation"></canvas>
+
+    <!-- Top-right minimal HUD toggle -->
+    <div class="fixed top-3 right-3 z-20 flex items-center gap-2">
+      <button
+        id="toggle-hud-btn"
+        type="button"
+        class="hud-glass hud-btn rounded-xl px-3 py-2 text-xs font-medium text-slate-200 flex items-center gap-1.5"
+        title="Show or hide controls"
+      >
+        <span id="hud-toggle-label">Hide HUD</span>
+      </button>
+    </div>
+
+    <!-- Floating controls & status panel -->
+    <div
+      id="hud-panel"
+      class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[94vw] max-w-3xl hud-glass rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 transition-opacity duration-200"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button
+            id="view-toggle-btn"
+            type="button"
+            class="hud-btn rounded-xl bg-emerald-500/20 border border-emerald-400/35 px-3 py-1.5 text-xs sm:text-sm font-medium text-emerald-200"
+          >
+            Top QR View (Space)
+          </button>
+          <button
+            id="pause-btn"
+            type="button"
+            class="hud-btn rounded-xl bg-slate-800/70 border border-slate-600/30 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-200"
+          >
+            Pause (P)
+          </button>
+          <button
+            id="reset-btn"
+            type="button"
+            class="hud-btn rounded-xl bg-slate-800/70 border border-slate-600/30 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-200"
+          >
+            Reset (R)
+          </button>
+          <label
+            for="qr-upload"
+            class="hud-btn cursor-pointer rounded-xl bg-slate-800/70 border border-slate-600/30 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-200"
+          >
+            Upload B&amp;W QR
+          </label>
+          <input id="qr-upload" type="file" accept="image/png,image/jpeg,image/webp" class="hidden" />
+        </div>
+
+        <div id="status-badge" class="text-[11px] sm:text-xs text-slate-300/90 font-mono">
+          Mode: Tree • 29×29 QR
+        </div>
+      </div>
+
+      <div
+        id="status-message"
+        class="mt-1.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2"
+      >
+        <span>Click canvas or press Space/Enter to fly smoothly to top QR view (no white box).</span>
+        <span id="growth-readout" class="font-mono text-slate-400">Growing...</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ------------------------------------------------------------------
+    // Configuration (ported from Python simulation)
+    // ------------------------------------------------------------------
+    const COLS = 230;
+    const ROWS = 134;
+    const FPS = 24;
+    const FRAME_MS = 1000 / FPS;
+    const RAMP = ".,:;-~=+*#%@";
+    const SOLID = 12;
+    const PITCH = 0.13;
+    const FOCAL = 90.0;
+    const ROT_SPEED = 0.42;
+    const PPU_FRAC = 0.0255;
+
+    const GROW_T = 5.5;
+    const MORPH_T = 2.4;
+
+    const RED = [0.94, 0.12, 0.24];
+    const GRAYS = [
+      [0.88, 0.88, 0.90],
+      [0.74, 0.74, 0.77],
+      [0.97, 0.95, 0.95]
+    ];
+    const GREEN = [0.32, 0.66, 0.48];
+    const PALE = [0.97, 0.97, 0.95];
+    const DARK_K = 0.20;
+    const RED_K = 0.55;
+    const GOLD = [1.0, 0.80, 0.40];
+    const BULBS = [
+      [1.0, 0.95, 0.75],
+      [1.0, 0.80, 0.35],
+      [0.75, 0.90, 1.0]
+    ];
+
+    const TIERS = [
+      [0.8, 8.2, 11.3],
+      [5.0, 12.0, 9.2],
+      [9.0, 15.4, 7.3],
+      [12.8, 18.6, 5.4],
+      [16.2, 21.4, 3.5]
+    ];
+    const STAR_Y = 22.9;
+    const YC = 12.2;
+
+    const BODY = 0, ORN = 1, STAR = 2, LAMP = 3, GARL = 4, FILL = 5, LITE = 6;
+
+    // Exact 29x29 QR matrix extracted from the user's QR image
+    const QR_ROWS = [
+      "#######.#.#..###..###.#######",
+      "#.....#.#.#..#..#.....#.....#",
+      "#.###.#...##....#..##.#.###.#",
+      "#.###.#.###.#.##.##.#.#.###.#",
+      "#.###.#..##...#.#..#..#.###.#",
+      "#.....#......#.#####..#.....#",
+      "#######.#.#.#.#.#.#.#.#######",
+      "........###.#..###..#........",
+      "#.##.###...###.#.##...#..#.##",
+      ".......#..##.###.####.###...#",
+      "..##.###.....#..##..#.....##.",
+      "#...##....#.....#.###.......#",
+      "..#..##..#....##.#..#....##..",
+      ".###.#.###..#.#.#..#..#...###",
+      "..#####.##.#.#.######.....###",
+      "#.###...#.##..#.#....####..#.",
+      "..#..##..#....##...###..##.#.",
+      ".####...#.#...#.##..#..#.###.",
+      "#.#..##......#####..#..##.#..",
+      "........##.#########.#....#..",
+      ".####.##..#..##############..",
+      "........#.###.....#.#...#####",
+      "#######.#.....#.#####.#.##.#.",
+      "#.....#.#....##.....#...##..#",
+      "#.###.#...#....#.#..#####.##.",
+      "#.###.#.###.##.###...#.###..#",
+      "#.###.#.#.###.#.#...#..#..#.#",
+      "#.....#..##.##.##...#...##.#.",
+      "#######.##.#..#.#.#.#.##.#.#."
+    ];
+
+    // ------------------------------------------------------------------
+    // Math & Easing Helpers
+    // ------------------------------------------------------------------
+    function clamp(x, lo, hi) {
+      return x < lo ? lo : x > hi ? hi : x;
+    }
+
+    function smooth(x) {
+      const t = clamp(x, 0.0, 1.0);
+      return t * t * (3.0 - 2.0 * t);
+    }
+
+    function smootherstep(x) {
+      const t = clamp(x, 0.0, 1.0);
+      return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    }
+
+    function easeOut(x) {
+      const t = clamp(x, 0.0, 1.0);
+      return 1.0 - Math.pow(1.0 - t, 3.0);
+    }
+
+    function norm3(x, y, z) {
+      const len = Math.hypot(x, y, z) + 1e-9;
+      return [x / len, y / len, z / len];
+    }
+
+    const LIGHT = norm3(-0.45, 0.65, 0.75);
+
+    // Deterministic seeded PRNG (Mulberry32) so tree layout and particles are consistent & repeatable
+    function createRng(seed = 5) {
+      let a = seed >>> 0;
+      return function rand() {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function randNormal(rng, mean = 0, std = 1) {
+      let u = 0, v = 0;
+      while (u === 0) u = rng();
+      while (v === 0) v = rng();
+      return mean + std * Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+    }
+
+    function randChoice(rng, weights) {
+      const r = rng();
+      let acc = 0;
+      for (let i = 0; i < weights.length; i++) {
+        acc += weights[i];
+        if (r < acc) return i;
+      }
+      return weights.length - 1;
+    }
+
+    // ------------------------------------------------------------------
+    // QR Matrix Helpers
+    // ------------------------------------------------------------------
+    function qrFromRows(rows) {
+      const n = rows.length;
+      const m = new Uint8Array(n * n);
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          m[r * n + c] = rows[r][c] === "#" ? 1 : 0;
+        }
+      }
+      return { n, data: m };
+    }
+
+    function qrFromImageElement(imgEl) {
+      const w = imgEl.naturalWidth || imgEl.width;
+      const h = imgEl.naturalHeight || imgEl.height;
+      if (!w || !h) throw new Error("Invalid image dimensions.");
+
+      const off = document.createElement("canvas");
+      off.width = w;
+      off.height = h;
+      const ctx = off.getContext("2d");
+      ctx.drawImage(imgEl, 0, 0, w, h);
+      const rgba = ctx.getImageData(0, 0, w, h).data;
+
+      const dark = new Uint8Array(w * h);
+      let x0 = w, x1 = -1, y0 = h, y1 = -1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const idx = (y * w + x) * 4;
+          const lum = 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
+          if (lum < 128) {
+            dark[y * w + x] = 1;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+        }
+      }
+      if (x1 <= x0 || y1 <= y0) {
+        throw new Error("Could not find dark QR modules in image.");
+      }
+
+      const probeY = Math.min(y1, y0 + 2);
+      let run = 0;
+      for (let x = x0; x <= x1; x++) {
+        if (!dark[probeY * w + x]) break;
+        run++;
+      }
+      if (run <= 0) throw new Error("Could not measure top-left finder pattern.");
+
+      const mod = run / 7.0;
+      const n = Math.round((x1 - x0 + 1) / mod);
+      if (n < 21 || n > 177 || (n - 17) % 4 !== 0) {
+        throw new Error(`Unsupported QR size (${n} modules). Use a standard square B&W QR.`);
+      }
+
+      const step = (x1 - x0 + 1) / n;
+      const out = new Uint8Array(n * n);
+      for (let r = 0; r < n; r++) {
+        const sy = clamp(Math.floor(y0 + (r + 0.5) * step), 0, h - 1);
+        for (let c = 0; c < n; c++) {
+          const sx = clamp(Math.floor(x0 + (c + 0.5) * step), 0, w - 1);
+          out[r * n + c] = dark[sy * w + sx];
+        }
+      }
+      return { n, data: out };
+    }
+
+    function pickModule(n, cw, chh) {
+      for (const q of [4, 2, 1]) {
+        let best = null;
+        for (let mh = 2; mh < 12; mh++) {
+          for (let mw = 2; mw < 20; mw++) {
+            if ((n + 2 * q) * mw > COLS || (n + 2 * q) * mh > ROWS) continue;
+            const asp = Math.abs(mw * cw - mh * chh) / (mh * chh);
+            const s0 = asp > 0.10 ? 1 : 0;
+            const s1 = asp > 0.05 ? 1 : 0;
+            const s2 = -(mw * mh);
+            if (
+              !best ||
+              s0 < best.s0 ||
+              (s0 === best.s0 && (s1 < best.s1 || (s1 === best.s1 && (s2 < best.s2 || (s2 === best.s2 && asp < best.asp)))))
+            ) {
+              best = { s0, s1, s2, asp, mw, mh, q };
+            }
+          }
+        }
+        if (best) return { mw: best.mw, mh: best.mh, q: best.q };
+      }
+      return { mw: 3, mh: 3, q: 1 };
+    }
+
+    // ------------------------------------------------------------------
+    // Tree Geometry & QR Surface Mapping
+    // ------------------------------------------------------------------
+    function tierHeightScalar(x, z, lobePh) {
+      const r = Math.hypot(x, z);
+      const th = Math.atan2(z, x);
+      let y = -1.0;
+      for (let k = 0; k < TIERS.length; k++) {
+        const [yb, yt, R] = TIERS[k];
+        if (r <= R) {
+          const r0 = 0.10 * R;
+          const a = clamp((r - r0) / (R - r0), 0.0, 1.0);
+          const lobe = 0.5 + 0.5 * Math.cos((6 + k) * th + lobePh[k]);
+          const yk = yt - (yt - yb) * a - 1.3 * lobe * Math.pow(a, 3);
+          if (yk > y) y = yk;
+        }
+      }
+      return y;
+    }
+
+    function starRadiusScalar(phi) {
+      const ro = 2.5, ri = 1.05;
+      const sec = (2 * Math.PI) / 5;
+      let f = phi % sec;
+      if (f < 0) f += sec;
+      if (f > sec / 2) f = sec - f;
+      const v0x = ro, v0y = 0.0;
+      const v1x = ri * Math.cos(sec / 2), v1y = ri * Math.sin(sec / 2);
+      const ex = v1x - v0x, ey = v1y - v0y;
+      const dx = Math.cos(f), dy = Math.sin(f);
+      return (v0x * ey - v0y * ex) / (dx * ey - dy * ex);
+    }
+
+    function buildTree(qr, mw, mh, rng) {
+      const n = qr.n;
+      const u = (TIERS[0][2] - 0.1) / (0.7071 * n);
+      const lobePh = [];
+      for (let k = 0; k < TIERS.length; k++) lobePh.push(rng() * 2 * Math.PI);
+
+      const K = n * n;
+      const mtype = new Int8Array(K);
+      const mcol = new Float32Array(K * 3);
+      const mq = new Float32Array(K * 3);
+      const mx = new Float32Array(K);
+      const mz = new Float32Array(K);
+
+      // Spiral garland curve for scoring garland modules
+      const svCount = 4000;
+      const sx = new Float32Array(svCount);
+      const sz = new Float32Array(svCount);
+      for (let i = 0; i < svCount; i++) {
+        const sv = i / (svCount - 1);
+        const sy = 1.6 + 19.0 * sv;
+        const srad = Math.max(11.0 - 0.487 * (sy - 0.8), 0.5) + 0.55;
+        const ang = 2 * Math.PI * 5 * sv;
+        sx[i] = srad * Math.cos(ang);
+        sz[i] = srad * Math.sin(ang);
+      }
+
+      const redIndices = [];
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          const idx = r * n + c;
+          const dark = qr.data[idx] === 1;
+          const isFinder =
+            (r < 7 && c < 7) ||
+            (r < 7 && c >= n - 7) ||
+            (r >= n - 7 && c < 7);
+
+          mx[idx] = (c + 0.5 - n / 2) * u;
+          mz[idx] = (r + 0.5 - n / 2) * u;
+
+          if (!dark) {
+            mtype[idx] = LITE;
+          } else if (isFinder || rng() < 0.10) {
+            mtype[idx] = ORN;
+            redIndices.push(idx);
+          } else {
+            let minD2 = Infinity;
+            for (let s = 0; s < svCount; s++) {
+              const dx = mx[idx] - sx[s];
+              const dz = mz[idx] - sz[s];
+              const d2 = dx * dx + dz * dz;
+              if (d2 < minD2) minD2 = d2;
+            }
+            mtype[idx] = Math.sqrt(minD2) < 0.6 * u ? GARL : BODY;
+          }
+
+          if (mtype[idx] === ORN) {
+            const kScale = 0.92 + 0.08 * rng();
+            mcol[idx * 3] = RED[0] * kScale;
+            mcol[idx * 3 + 1] = RED[1] * kScale;
+            mcol[idx * 3 + 2] = RED[2] * kScale;
+          } else if (mtype[idx] === GARL) {
+            const kScale = 0.9 + 0.1 * rng();
+            mcol[idx * 3] = GOLD[0] * kScale;
+            mcol[idx * 3 + 1] = GOLD[1] * kScale;
+            mcol[idx * 3 + 2] = GOLD[2] * kScale;
+          } else if (mtype[idx] === LITE) {
+            const kScale = 0.8 + 0.4 * rng();
+            mcol[idx * 3] = GREEN[0] * kScale;
+            mcol[idx * 3 + 1] = GREEN[1] * kScale;
+            mcol[idx * 3 + 2] = GREEN[2] * kScale;
+          } else {
+            const gIdx = randChoice(rng, [0.45, 0.30, 0.25]);
+            mcol[idx * 3] = GRAYS[gIdx][0];
+            mcol[idx * 3 + 1] = GRAYS[gIdx][1];
+            mcol[idx * 3 + 2] = GRAYS[gIdx][2];
+          }
+        }
+      }
+
+      // Blinking bulbs along the spiral garland
+      const nb = 34;
+      for (let i = 0; i < nb; i++) {
+        const s = (i + 0.5) / nb;
+        const k0 = Math.min(svCount - 1, Math.floor(s * 3999));
+        let bestJ = -1;
+        let bestD = Infinity;
+        for (let j = 0; j < K; j++) {
+          if (mtype[j] === ORN || mtype[j] === LAMP || mtype[j] === LITE) continue;
+          const d = Math.hypot(mx[j] - sx[k0], mz[j] - sz[k0]);
+          if (d < bestD) {
+            bestD = d;
+            bestJ = j;
+          }
+        }
+        if (bestJ >= 0) {
+          mtype[bestJ] = LAMP;
+          const bulb = BULBS[i % 3];
+          mcol[bestJ * 3] = bulb[0];
+          mcol[bestJ * 3 + 1] = bulb[1];
+          mcol[bestJ * 3 + 2] = bulb[2];
+        }
+      }
+
+      // Top-down QR colors (CQ): dark modules stay dark, light modules become pale
+      for (let j = 0; j < K; j++) {
+        if (mtype[j] === LITE) {
+          mq[j * 3] = PALE[0];
+          mq[j * 3 + 1] = PALE[1];
+          mq[j * 3 + 2] = PALE[2];
+        } else {
+          const factor = mtype[j] === ORN ? RED_K : DARK_K;
+          mq[j * 3] = mcol[j * 3] * factor;
+          mq[j * 3 + 1] = mcol[j * 3 + 1] * factor;
+          mq[j * 3 + 2] = mcol[j * 3 + 2] * factor;
+        }
+      }
+
+      // Sub-module points (two passes: structured grid + jittered secondary set)
+      const cellCount = mw * mh;
+      const lat = new Float32Array(cellCount * 2 * 2);
+      const cwNorm = 1.0 / mw;
+      const chNorm = 1.0 / mh;
+      let ptr = 0;
+      for (let pass = 0; pass < 2; pass++) {
+        const jitter = pass === 0 ? 0.12 : 0.30;
+        for (let gj = 0; gj < mh; gj++) {
+          for (let gi = 0; gi < mw; gi++) {
+            const bx = (gi + 0.5) * cwNorm;
+            const by = (gj + 0.5) * chNorm;
+            lat[ptr++] = bx + (rng() * 2 - 1) * jitter * cwNorm;
+            lat[ptr++] = by + (rng() * 2 - 1) * jitter * chNorm;
+          }
+        }
+      }
+      const L = lat.length / 2;
+
+      // Extra outer fill particles (FILL) & star particles (STAR)
+      const fillPts = [];
+      const half = (n * u) / 2;
+      const maxR = TIERS[0][2] - 0.05;
+      for (let i = 0; i < 16000; i++) {
+        const fx = (rng() * 2 - 1) * maxR;
+        const fz = (rng() * 2 - 1) * maxR;
+        if (Math.hypot(fx, fz) <= maxR && (Math.abs(fx) > half || Math.abs(fz) > half)) {
+          fillPts.push([fx, fz]);
+        }
+      }
+
+      const ns = 1500;
+      const totalPts = K * L + fillPts.length + ns;
+
+      const P = new Float32Array(totalPts * 3);
+      const N = new Float32Array(totalPts * 3);
+      const C = new Float32Array(totalPts * 3);
+      const CQ = new Float32Array(totalPts * 3);
+      const kind = new Int8Array(totalPts);
+      const Ls = new Float32Array(totalPts * 3);
+
+      const eps = 0.12;
+      let outIdx = 0;
+
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          const mIdx = r * n + c;
+          const mt = mtype[mIdx];
+          const cr = mcol[mIdx * 3], cg = mcol[mIdx * 3 + 1], cb = mcol[mIdx * 3 + 2];
+          const cqr = mq[mIdx * 3], cqg = mq[mIdx * 3 + 1], cqb = mq[mIdx * 3 + 2];
+
+          for (let l = 0; l < L; l++) {
+            const lx = lat[l * 2];
+            const lz = lat[l * 2 + 1];
+            const X = (c + lx - n / 2) * u;
+            const Z = (r + lz - n / 2) * u;
+            const lu = lx - 0.5;
+            const lv = lz - 0.5;
+
+            let Y = tierHeightScalar(X, Z, lobePh);
+            const gx = (tierHeightScalar(X + eps, Z, lobePh) - tierHeightScalar(X - eps, Z, lobePh)) / (2 * eps);
+            const gz = (tierHeightScalar(X, Z + eps, lobePh) - tierHeightScalar(X, Z - eps, lobePh)) / (2 * eps);
+            let [nx, ny, nz] = norm3(-clamp(gx, -2.5, 2.5), 1.0, -clamp(gz, -2.5, 2.5));
+
+            if (mt === ORN || mt === LAMP) {
+              const dome = clamp(1.0 - (Math.pow(Math.abs(2 * lu), 3) + Math.pow(Math.abs(2 * lv), 3)) / 2, 0.0, 1.0);
+              const amp = mt === ORN ? 0.30 : 0.22;
+              Y += amp * dome;
+              [nx, ny, nz] = norm3(nx + 2.4 * lu, ny, nz + 2.4 * lv);
+            } else {
+              Y += randNormal(rng, 0.0, 0.04);
+            }
+
+            const p3 = outIdx * 3;
+            P[p3] = X; P[p3 + 1] = Y; P[p3 + 2] = Z;
+            N[p3] = nx; N[p3 + 1] = ny; N[p3 + 2] = nz;
+            C[p3] = cr; C[p3 + 1] = cg; C[p3 + 2] = cb;
+            CQ[p3] = cqr; CQ[p3 + 1] = cqg; CQ[p3 + 2] = cqb;
+            kind[outIdx] = mt;
+            outIdx++;
+          }
+        }
+      }
+
+      for (let i = 0; i < fillPts.length; i++) {
+        const [FX, FZ] = fillPts[i];
+        const FY = tierHeightScalar(FX, FZ, lobePh) + randNormal(rng, 0.0, 0.05);
+        const fgx = (tierHeightScalar(FX + eps, FZ, lobePh) - tierHeightScalar(FX - eps, FZ, lobePh)) / (2 * eps);
+        const fgz = (tierHeightScalar(FX, FZ + eps, lobePh) - tierHeightScalar(FX, FZ - eps, lobePh)) / (2 * eps);
+        const [fnx, fny, fnz] = norm3(-clamp(fgx, -2.5, 2.5), 1.0, -clamp(fgz, -2.5, 2.5));
+        const fScale = 0.8 + 0.4 * rng();
+        const fcr = GREEN[0] * fScale;
+        const fcg = GREEN[1] * fScale;
+        const fcb = GREEN[2] * fScale;
+
+        const p3 = outIdx * 3;
+        P[p3] = FX; P[p3 + 1] = FY; P[p3 + 2] = FZ;
+        N[p3] = fnx; N[p3 + 1] = fny; N[p3 + 2] = fnz;
+        C[p3] = fcr; C[p3 + 1] = fcg; C[p3 + 2] = fcb;
+        CQ[p3] = fcr; CQ[p3 + 1] = fcg; CQ[p3 + 2] = fcb;
+        kind[outIdx] = FILL;
+        outIdx++;
+      }
+
+      for (let i = 0; i < ns; i++) {
+        const th = rng() * 2 * Math.PI;
+        const rb = starRadiusScalar(th - Math.PI / 2);
+        const rho = Math.sqrt(rng()) * rb;
+        const lx = rho * Math.cos(th);
+        const ly = rho * Math.sin(th);
+        const lz = 0.5 * (1.0 - Math.pow(rho / rb, 2));
+        const [snx, sny, snz] = norm3((lx / rb) * 0.5, (ly / rb) * 0.5, 1.0);
+
+        const p3 = outIdx * 3;
+        P[p3] = 0.0; P[p3 + 1] = STAR_Y; P[p3 + 2] = 0.0;
+        N[p3] = snx; N[p3 + 1] = sny; N[p3 + 2] = snz;
+        C[p3] = 1.0; C[p3 + 1] = 0.97; C[p3 + 2] = 0.80;
+        CQ[p3] = 1.0; CQ[p3 + 1] = 0.97; CQ[p3 + 2] = 0.80;
+        Ls[p3] = lx; Ls[p3 + 1] = ly; Ls[p3 + 2] = lz;
+        kind[outIdx] = STAR;
+        outIdx++;
+      }
+
+      return { P, N, C, CQ, kind, Ls, u, count: totalPts };
+    }
+
+    // ------------------------------------------------------------------
+    // Transition Cycle Controller
+    // ------------------------------------------------------------------
+    class Cycle {
+      constructor() {
+        this.state = "tree"; // "tree" | "to_qr" | "qr" | "to_tree"
+        this.t0 = 0.0;
+        this.a0 = 0.0;
+        this.tr0 = 0.0;
+        this.aCur = 0.0;
+        this.aEnd = 0.0;
+        this.progStart = 0.0;
+      }
+
+      update(t) {
+        if ((this.state === "to_qr" || this.state === "to_tree") && t - this.t0 >= MORPH_T) {
+          this.t0 += MORPH_T;
+          this.state = this.state === "to_qr" ? "qr" : "tree";
+          this.progStart = this.state === "qr" ? 1.0 : 0.0;
+          if (this.state === "tree") {
+            this.a0 = this.aEnd + ROT_SPEED * MORPH_T * 0.5;
+            this.tr0 = this.t0;
+          }
+        }
+      }
+
+      poke(t) {
+        this.update(t);
+        if (this.state === "tree" && t > GROW_T + 0.3) {
+          this.aCur = this.angle(t);
+          const rem = (-this.aCur) % (2 * Math.PI);
+          this.aEnd = this.aCur + (rem < 0 ? rem + 2 * Math.PI : rem);
+          this.progStart = this.prog(t);
+          this.state = "to_qr";
+          this.t0 = t;
+        } else if (this.state === "qr" || this.state === "to_qr") {
+          this.progStart = this.prog(t);
+          this.state = "to_tree";
+          this.t0 = t;
+        } else if (this.state === "to_tree") {
+          this.aCur = this.angle(t);
+          const rem = (-this.aCur) % (2 * Math.PI);
+          this.aEnd = this.aCur + (rem < 0 ? rem + 2 * Math.PI : rem);
+          this.progStart = this.prog(t);
+          this.state = "to_qr";
+          this.t0 = t;
+        }
+      }
+
+      angle(t) {
+        const u = clamp((t - this.t0) / MORPH_T, 0.0, 1.0);
+        if (this.state === "tree") return this.a0 + ROT_SPEED * (t - this.tr0);
+        if (this.state === "to_qr") return this.aCur + (this.aEnd - this.aCur) * smootherstep(u);
+        if (this.state === "qr") return this.aEnd;
+        return this.aEnd + ROT_SPEED * MORPH_T * 0.5 * smootherstep(u);
+      }
+
+      prog(t) {
+        const u = clamp((t - this.t0) / MORPH_T, 0.0, 1.0);
+        if (this.state === "tree") return 0.0;
+        if (this.state === "qr") return 1.0;
+        if (this.state === "to_qr") return this.progStart + (1.0 - this.progStart) * u;
+        return this.progStart * (1.0 - u);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Scene & ASCII Renderer
+    // ------------------------------------------------------------------
+    class Scene {
+      constructor(qr, cw, chh, seed = 5) {
+        const rng = createRng(seed);
+        this.n = qr.n;
+        this.cw = cw;
+        this.chh = chh;
+        const mod = pickModule(this.n, cw, chh);
+        this.mw = mod.mw;
+        this.mh = mod.mh;
+        this.q = mod.q;
+
+        const tree = buildTree(qr, this.mw, this.mh, rng);
+        this.P = tree.P;
+        this.N = tree.N;
+        this.C = tree.C;
+        this.CQ = tree.CQ;
+        this.K = tree.kind;
+        this.L = tree.Ls;
+        this.count = tree.count;
+
+        this.rnd = new Float32Array(this.count);
+        this.sp = new Float32Array(this.count);
+        this.ph = new Float32Array(this.count);
+        for (let i = 0; i < this.count; i++) {
+          this.rnd[i] = rng();
+          this.sp[i] = 1.2 + rng() * 2.3;
+          this.ph[i] = rng() * 6.28;
+        }
+
+        this.ppu = PPU_FRAC * ROWS * chh;
+        this.ppuTop = (this.mw * cw) / tree.u;
+        this.offX = Math.round(COLS / 2 - (this.n * this.mw) / 2) - (COLS / 2 - (this.n * this.mw) / 2);
+        this.offY = Math.round(ROWS / 2 - (this.n * this.mh) / 2) - (ROWS / 2 - (this.n * this.mh) / 2);
+
+        // Background stars
+        const k = 700;
+        this.stC = new Int32Array(k);
+        this.stR = new Int32Array(k);
+        this.stBase = new Float32Array(k);
+        this.stSp = new Float32Array(k);
+        this.stPh = new Float32Array(k);
+        this.stCol = new Float32Array(k * 3);
+        const tints = [
+          [1.0, 1.0, 1.0],
+          [0.72, 0.82, 1.0],
+          [1.0, 0.92, 0.72]
+        ];
+        for (let i = 0; i < k; i++) {
+          let x = rng() * COLS;
+          let y = rng() * ROWS;
+          if (rng() < 0.35) {
+            const tt = rng();
+            x = tt * COLS + randNormal(rng, 0, COLS * 0.05);
+            y = (1 - tt) * ROWS * 0.9 + ROWS * 0.05 + randNormal(rng, 0, ROWS * 0.05);
+          }
+          this.stC[i] = clamp(Math.floor(x), 0, COLS - 1);
+          this.stR[i] = clamp(Math.floor(y), 0, ROWS - 1);
+          this.stBase[i] = Math.pow(rng(), 1.5) * 0.75 + 0.25;
+          this.stSp[i] = 0.6 + rng() * 1.8;
+          this.stPh[i] = rng() * 6.28;
+          const tCol = tints[randChoice(rng, [0.55, 0.30, 0.15])];
+          this.stCol[i * 3] = tCol[0];
+          this.stCol[i * 3 + 1] = tCol[1];
+          this.stCol[i * 3 + 2] = tCol[2];
+        }
+
+        // Falling snow
+        const ns = 80;
+        this.snC = new Float32Array(ns);
+        this.snR = new Float32Array(ns);
+        this.snV = new Float32Array(ns);
+        this.snPh = new Float32Array(ns);
+        this.snBig = new Uint8Array(ns);
+        for (let i = 0; i < ns; i++) {
+          this.snC[i] = rng() * COLS;
+          this.snR[i] = rng() * ROWS;
+          this.snV[i] = 3.0 + rng() * 4.0;
+          this.snPh[i] = rng() * 6.28;
+          this.snBig[i] = rng() < 0.35 ? 1 : 0;
+        }
+
+        // Floor ring particles
+        const floorCoords = [];
+        for (let r = 2.5; r < 16.5; r += 1.4) {
+          const qCount = Math.floor(r * 5);
+          const a0 = rng() * 6;
+          for (let j = 0; j < qCount; j++) {
+            const a = a0 + (j * 2 * Math.PI) / qCount;
+            floorCoords.push(r * Math.cos(a), 0.0, r * Math.sin(a));
+          }
+        }
+        this.floor = new Float32Array(floorCoords);
+        this.floorCount = floorCoords.length / 3;
+
+        // Preallocated cell buffers
+        const totalCells = ROWS * COLS;
+        this.gi = new Int8Array(totalCells);
+        this.gc = new Float32Array(totalCells * 3);
+        this.sortIndices = new Int32Array(this.count);
+        this.depthArr = new Float32Array(this.count);
+      }
+
+      projectPoint(px, pyRaw, pz, ang, pitch, cam, lx = 0, ly = 0, lz = 0, isStar = false) {
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const cp = Math.cos(pitch), sp = Math.sin(pitch);
+        const py = pyRaw - YC;
+        let x = px * ca + pz * sa;
+        const z = -px * sa + pz * ca;
+        let y2 = py * cp - z * sp;
+        let z2 = py * sp + z * cp;
+        if (isStar) {
+          x = px + lx;
+          y2 = y2 + ly;
+          z2 = z2 + lz;
+        }
+        const w = 1.0 / (1.0 - (z2 * (1.0 - cam)) / FOCAL);
+        const ppu = this.ppu + (this.ppuTop - this.ppu) * cam;
+        const col = COLS / 2 + this.offX * cam + (x * w * ppu) / this.cw;
+        const row = ROWS / 2 + this.offY * cam - (y2 * w * ppu) / this.chh;
+        return { col, row, z2 };
+      }
+
+      renderFrame(ctx, atlasCanvas, t, ang, prog) {
+        const cam = smootherstep(prog);
+        const pitch = PITCH + (Math.PI / 2 - PITCH) * smooth(prog);
+        const totalCells = ROWS * COLS;
+        this.gi.fill(-1);
+        this.gc.fill(0);
+
+        const bgFade = smooth(1.0 - cam * 1.15);
+        const floorA = smooth(1.0 - cam * 1.45);
+        this._background(t, ang, 0.12 + 0.88 * bgFade, floorA, pitch);
+        this._particles(t, ang, cam, pitch);
+
+        // Draw onto ASCII canvas (no white background box behind QR)
+        ctx.clearRect(0, 0, COLS * this.cw, ROWS * this.chh);
+        ctx.fillStyle = "#05070c";
+        ctx.fillRect(0, 0, COLS * this.cw, ROWS * this.chh);
+
+        const cw = this.cw;
+        const chh = this.chh;
+
+        for (let r = 0; r < ROWS; r++) {
+          const rowOff = r * COLS;
+          const dy = r * chh;
+          for (let c = 0; c < COLS; c++) {
+            const idx = rowOff + c;
+            const gVal = this.gi[idx];
+            if (gVal < 0) continue;
+
+            const c3 = idx * 3;
+            const cr = clamp(this.gc[c3] + 0.01, 0, 1);
+            const cg = clamp(this.gc[c3 + 1] + 0.01, 0, 1);
+            const cb = clamp(this.gc[c3 + 2] + 0.01, 0, 1);
+
+            const dx = c * cw;
+            if (gVal >= SOLID) {
+              ctx.fillStyle = `rgb(${Math.round(cr * 255)},${Math.round(cg * 255)},${Math.round(cb * 255)})`;
+              ctx.fillRect(dx, dy, cw, chh);
+            } else {
+              const glyphIdx = clamp(gVal, 0, RAMP.length - 1);
+              const ch = RAMP[glyphIdx];
+              const alpha = clamp(0.22 + (glyphIdx / (RAMP.length - 1)) * 0.78, 0.15, 1.0);
+              ctx.fillStyle = `rgba(${Math.round(cr * 255)},${Math.round(cg * 255)},${Math.round(cb * 255)},${alpha.toFixed(3)})`;
+              ctx.font = `700 ${chh}px "JetBrains Mono", "Courier New", monospace`;
+              ctx.textBaseline = "top";
+              ctx.fillText(ch, dx, dy);
+            }
+          }
+        }
+      }
+
+      _background(t, ang, bgf, floorA, pitch) {
+        // Twinkling stars
+        for (let i = 0; i < this.stC.length; i++) {
+          const tw = 0.65 + 0.35 * Math.sin(t * this.stSp[i] + this.stPh[i]);
+          const br = clamp(this.stBase[i] * tw, 0, 1) * bgf;
+          const idx = this.stR[i] * COLS + this.stC[i];
+          this.gi[idx] = clamp(Math.floor(br * 7), 0, 7);
+          const shade = 0.55 + 0.60 * br;
+          this.gc[idx * 3] = clamp(this.stCol[i * 3] * shade, 0, 1);
+          this.gc[idx * 3 + 1] = clamp(this.stCol[i * 3 + 1] * shade, 0, 1);
+          this.gc[idx * 3 + 2] = clamp(this.stCol[i * 3 + 2] * shade, 0, 1);
+        }
+
+        // Floor ring
+        if (floorA > 0.01) {
+          for (let i = 0; i < this.floorCount; i++) {
+            const fx = this.floor[i * 3];
+            const fy = this.floor[i * 3 + 1];
+            const fz = this.floor[i * 3 + 2];
+            const proj = this.projectPoint(fx, fy, fz, ang, pitch, 0.0);
+            const ci = Math.floor(proj.col);
+            const ri = Math.floor(proj.row);
+            if (ci >= 0 && ci < COLS && ri >= 0 && ri < ROWS) {
+              const d = Math.hypot(fx, fz) / 16.5;
+              const a = Math.pow(clamp(1.0 - d, 0, 1), 0.7) * floorA * 0.9;
+              const idx = ri * COLS + ci;
+              this.gi[idx] = 0;
+              this.gc[idx * 3] = clamp(0.80 * a, 0, 1);
+              this.gc[idx * 3 + 1] = clamp(0.84 * a, 0, 1);
+              this.gc[idx * 3 + 2] = clamp(0.95 * a, 0, 1);
+            }
+          }
+        }
+
+        // Falling snow
+        if (bgf > 0.02) {
+          for (let i = 0; i < this.snC.length; i++) {
+            const sr = (((this.snR[i] + this.snV[i] * t) % ROWS) + ROWS) % ROWS;
+            const sc = (((this.snC[i] + 3.0 * Math.sin(t * 0.7 + this.snPh[i])) % COLS) + COLS) % COLS;
+            const ci = Math.floor(sc);
+            const ri = Math.floor(sr);
+            if (ci >= 0 && ci < COLS && ri >= 0 && ri < ROWS) {
+              const idx = ri * COLS + ci;
+              this.gi[idx] = this.snBig[i] ? 8 : 0;
+              const val = 0.8 * bgf;
+              this.gc[idx * 3] = clamp(0.85 * val, 0, 1);
+              this.gc[idx * 3 + 1] = clamp(0.90 * val, 0, 1);
+              this.gc[idx * 3 + 2] = clamp(1.00 * val, 0, 1);
+            }
+          }
+        }
+      }
+
+      _particles(t, ang, cam, pitch) {
+        const fin = smooth(cam);
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const cp = Math.cos(pitch), sp = Math.sin(pitch);
+        const fadeF = smootherstep(cam * 1.45);
+        const fadeS = smootherstep(cam * 1.85);
+        const g = easeOut(t / GROW_T);
+        const ymax = g * (STAR_Y + 3.2);
+
+        let visibleCount = 0;
+        const projCol = new Float32Array(this.count);
+        const projRow = new Float32Array(this.count);
+        const outCi = new Int8Array(this.count);
+        const outR = new Float32Array(this.count);
+        const outG = new Float32Array(this.count);
+        const outB = new Float32Array(this.count);
+
+        for (let i = 0; i < this.count; i++) {
+          const p3 = i * 3;
+          const px = this.P[p3], py = this.P[p3 + 1], pz = this.P[p3 + 2];
+          const k = this.K[i];
+          const isStar = k === STAR;
+          const rnd = this.rnd[i];
+
+          if (g < 1.0 && py > ymax) continue;
+          if (cam > 0.0 && k === FILL && rnd >= 1.0 - fadeF) continue;
+          if (cam > 0.0 && isStar && rnd >= 1.0 - fadeS) continue;
+
+          const proj = this.projectPoint(
+            px, py, pz, ang, pitch, cam,
+            this.L[p3], this.L[p3 + 1], this.L[p3 + 2], isStar
+          );
+          const cc = Math.floor(proj.col);
+          const rr = Math.floor(proj.row);
+          if (cc < 0 || cc >= COLS || rr < 0 || rr >= ROWS) continue;
+
+          let nx, ny, nz;
+          if (isStar) {
+            nx = this.N[p3]; ny = this.N[p3 + 1]; nz = this.N[p3 + 2];
+          } else {
+            const rnx = this.N[p3] * ca + this.N[p3 + 2] * sa;
+            const rnz = -this.N[p3] * sa + this.N[p3 + 2] * ca;
+            ny = this.N[p3 + 1] * cp - rnz * sp;
+            nz = this.N[p3 + 1] * sp + rnz * cp;
+            nx = rnx;
+          }
+
+          const dot = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2];
+          const lum = clamp(0.42 + 0.58 * dot, 0.0, 1.0);
+          const tw = 0.82 + 0.18 * Math.sin(t * this.sp[i] + this.ph[i]);
+
+          let ci = 0;
+          let rCol = this.C[p3], gCol = this.C[p3 + 1], bCol = this.C[p3 + 2];
+
+          if (k === BODY) {
+            ci = rnd < 0.70 ? Math.floor(lum * 2.4) : rnd < 0.92 ? 4 + Math.floor(lum * 3.99) : 9 + Math.floor(lum * 2.99);
+            const mul = 0.80 + 0.45 * (lum * tw);
+            rCol *= mul; gCol *= mul; bCol *= mul;
+          } else if (k === ORN) {
+            ci = 5 + Math.floor(lum * 6.99);
+            const spec = clamp((lum - 0.85) / 0.15, 0.0, 1.0);
+            const mul = 0.80 + 0.55 * lum;
+            rCol = rCol * mul * (1 - 0.7 * spec) + 0.7 * spec;
+            gCol = gCol * mul * (1 - 0.7 * spec) + 0.7 * spec;
+            bCol = bCol * mul * (1 - 0.7 * spec) + 0.7 * spec;
+          } else if (k === STAR) {
+            ci = 10 + Math.floor(lum * 1.99);
+            const mul = 1.0 + 0.25 * tw;
+            rCol *= mul; gCol *= mul; bCol *= mul;
+          } else if (k === GARL) {
+            ci = 6 + Math.floor(lum * 3.99);
+            const mul = 0.75 + 0.5 * lum * tw;
+            rCol *= mul; gCol *= mul; bCol *= mul;
+          } else if (k === FILL || k === LITE) {
+            ci = rnd < 0.78 ? Math.floor(lum * 2.4) : 4 + Math.floor(lum * 2.99);
+            const keepf = k === FILL ? 1.0 - fadeF : 1.0;
+            const mul = (0.65 + 0.7 * lum * tw) * keepf;
+            rCol *= mul; gCol *= mul; bCol *= mul;
+          } else {
+            const bright = clamp(0.5 + 0.8 * Math.sin(t * this.sp[i] * 1.5 + this.ph[i]), 0.0, 1.0);
+            ci = bright > 0.6 ? 11 : 8;
+            const mul = 0.4 + 0.8 * bright;
+            rCol *= mul; gCol *= mul; bCol *= mul;
+          }
+
+          if (g < 1.0) {
+            const fl = clamp(1.0 - (ymax - py) / 1.6, 0.0, 1.0);
+            rCol += fl * 0.5;
+            gCol += fl * 0.5;
+            bCol += fl * 0.5;
+            if (fl > 0.4 && ci < 9) ci = 9;
+          }
+
+          if (fin > 0.0) {
+            ci = Math.round(ci * (1 - fin) + SOLID * fin);
+            rCol = rCol * (1 - fin) + this.CQ[p3] * fin;
+            gCol = gCol * (1 - fin) + this.CQ[p3 + 1] * fin;
+            bCol = bCol * (1 - fin) + this.CQ[p3 + 2] * fin;
+          }
+
+          this.sortIndices[visibleCount] = i;
+          this.depthArr[i] = proj.z2;
+          projCol[i] = cc;
+          projRow[i] = rr;
+          outCi[i] = clamp(ci, 0, SOLID);
+          outR[i] = clamp(rCol, 0, 1);
+          outG[i] = clamp(gCol, 0, 1);
+          outB[i] = clamp(bCol, 0, 1);
+          visibleCount++;
+        }
+
+        // Sort far-to-near (ascending z2) so closer particles overwrite farther ones
+        const activeSlice = this.sortIndices.subarray(0, visibleCount);
+        const depthRef = this.depthArr;
+        activeSlice.sort((a, b) => depthRef[a] - depthRef[b]);
+
+        for (let s = 0; s < visibleCount; s++) {
+          const i = activeSlice[s];
+          const cellIdx = projRow[i] * COLS + projCol[i];
+          this.gi[cellIdx] = outCi[i];
+          this.gc[cellIdx * 3] = outR[i];
+          this.gc[cellIdx * 3 + 1] = outG[i];
+          this.gc[cellIdx * 3 + 2] = outB[i];
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Application Lifecycle & Controls
+    // ------------------------------------------------------------------
+    function measureCellSize() {
+      const probe = document.createElement("canvas");
+      const pctx = probe.getContext("2d");
+      const fontSize = 6;
+      pctx.font = `700 ${fontSize}px "JetBrains Mono", "Courier New", monospace`;
+      const cw = Math.max(4, Math.round(pctx.measureText("M").width));
+      const chh = Math.max(6, Math.round(fontSize * 1.15));
+      return { cw, chh };
+    }
+
+    (function initApp() {
+      const canvas = document.getElementById("ascii-canvas");
+      const ctx = canvas.getContext("2d");
+      const toggleHudBtn = document.getElementById("toggle-hud-btn");
+      const hudToggleLabel = document.getElementById("hud-toggle-label");
+      const hudPanel = document.getElementById("hud-panel");
+      const viewToggleBtn = document.getElementById("view-toggle-btn");
+      const pauseBtn = document.getElementById("pause-btn");
+      const resetBtn = document.getElementById("reset-btn");
+      const qrUpload = document.getElementById("qr-upload");
+      const statusBadge = document.getElementById("status-badge");
+      const statusMessage = document.getElementById("status-message").firstElementChild;
+      const growthReadout = document.getElementById("growth-readout");
+
+      const { cw, chh } = measureCellSize();
+      canvas.width = COLS * cw;
+      canvas.height = ROWS * chh;
+
+      let currentQr = qrFromRows(QR_ROWS);
+      let scene = new Scene(currentQr, cw, chh);
+      let cycle = new Cycle();
+      let simTime = 0.0;
+      let paused = false;
+      let hudHidden = false;
+      let lastFrameWall = performance.now();
+      let lastTickWall = performance.now();
+
+      function updateHudLabels() {
+        const pct = Math.min(100, Math.round((simTime / GROW_T) * 100));
+        growthReadout.textContent = pct < 100 ? `Growth: ${pct}%` : "Tree Ready";
+
+        const isTopOrGoing = cycle.state === "qr" || cycle.state === "to_qr";
+        viewToggleBtn.textContent = isTopOrGoing ? "Side Tree View (Space)" : "Top QR View (Space)";
+        pauseBtn.textContent = paused ? "Resume (P)" : "Pause (P)";
+
+        const stateLabel =
+          cycle.state === "qr"
+            ? "Top QR View"
+            : cycle.state === "to_qr"
+            ? "Flying to QR..."
+            : cycle.state === "to_tree"
+            ? "Returning to Tree..."
+            : "Tree View";
+
+        statusBadge.textContent = `Mode: ${stateLabel} • ${currentQr.n}×${currentQr.n} QR`;
+      }
+
+      function rebuildScene(newQr, note) {
+        currentQr = newQr;
+        scene = new Scene(currentQr, cw, chh);
+        cycle = new Cycle();
+        simTime = 0.0;
+        paused = false;
+        statusMessage.textContent = note;
+        updateHudLabels();
+      }
+
+      viewToggleBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        cycle.poke(simTime);
+        updateHudLabels();
+      });
+
+      pauseBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        paused = !paused;
+        updateHudLabels();
+      });
+
+      resetBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        cycle = new Cycle();
+        simTime = 0.0;
+        paused = false;
+        statusMessage.textContent = "Simulation reset.";
+        updateHudLabels();
+      });
+
+      toggleHudBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        hudHidden = !hudHidden;
+        hudPanel.classList.toggle("opacity-0", hudHidden);
+        hudPanel.classList.toggle("pointer-events-none", hudHidden);
+        hudToggleLabel.textContent = hudHidden ? "Show HUD" : "Hide HUD";
+      });
+
+      canvas.addEventListener("click", () => {
+        cycle.poke(simTime);
+        updateHudLabels();
+      });
+
+      qrUpload.addEventListener("change", (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const parsed = qrFromImageElement(img);
+              rebuildScene(parsed, `Loaded custom ${parsed.n}×${parsed.n} QR code.`);
+            } catch (err) {
+              statusMessage.textContent = err.message || "Could not parse QR image.";
+            }
+          };
+          img.onerror = () => {
+            statusMessage.textContent = "Failed to load selected image file.";
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+        e.target.value = "";
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "Space" || e.key === "Enter") {
+          e.preventDefault();
+          cycle.poke(simTime);
+          updateHudLabels();
+        } else if (e.key === "p" || e.key === "P") {
+          paused = !paused;
+          updateHudLabels();
+        } else if (e.key === "r" || e.key === "R") {
+          cycle = new Cycle();
+          simTime = 0.0;
+          paused = false;
+          statusMessage.textContent = "Simulation reset.";
+          updateHudLabels();
+        }
+      });
+
+      function loop(now) {
+        requestAnimationFrame(loop);
+
+        const wallDt = Math.min(0.25, (now - lastFrameWall) / 1000.0);
+        lastFrameWall = now;
+
+        if (now - lastTickWall >= FRAME_MS) {
+          lastTickWall = now - ((now - lastTickWall) % FRAME_MS);
+          if (!paused) {
+            simTime += wallDt;
+          }
+          cycle.update(simTime);
+          scene.renderFrame(ctx, null, simTime, cycle.angle(simTime), cycle.prog(simTime));
+          updateHudLabels();
+        }
+      }
+
+      updateHudLabels();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

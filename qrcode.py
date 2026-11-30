@@ -3,9 +3,8 @@
 ASCII novogodisnje drvo koje JE QR kod (i moze da se skenira).
 
 Svaki modul QR-a (tamni i svetli) je komad povrsine drveta. Sa strane vidis samo drvo.
-Kad pritisnes Space ili levi klik, kamera brzo poleti iznad drveta, drvo se poravna i odozgo se vidi
-pravi QR: tamni moduli su TAMNI, svetli moduli su svetli (sneg), oko svega je svetla ivica (quiet zone).
-Boje i svetla nestanu u tom pogledu, da skener dobije cist kontrast.
+Kad pritisnes Space ili levi klik, kamera glatko poleti iznad drveta, drvo se poravna i odozgo se vidi
+QR bez bele podloge: tamni moduli su tamni, svetli moduli su svetli, a pozadina ostaje tamna.
 
 Instalacija:   pip install pygame-ce numpy pillow
 Pokretanje:    python drvo_qr.py
@@ -33,46 +32,46 @@ ROT_SPEED = 0.42                 # rad/s, rotacija drveta
 PPU_FRAC = 0.0255                # pikseli po jedinici sveta = ovo * visina prozora
 
 GROW_T = 5.5                     # drvo (i traka sa svetlima) rastu od dna ka vrhu
-MORPH_T = 1.8                    # koliko traje let kamere iznad drveta
+MORPH_T = 2.4                    # koliko traje gladak let kamere iznad drveta
 
 RED = np.array([0.94, 0.12, 0.24], np.float32)
 GRAYS = np.array([[0.88, 0.88, 0.90], [0.74, 0.74, 0.77], [0.97, 0.95, 0.95]], np.float32)
 GREEN = np.array([0.32, 0.66, 0.48], np.float32)
-PALE = np.array([0.97, 0.97, 0.95], np.float32)      # svetli moduli i ivica kad se gleda odozgo
+PALE = np.array([0.97, 0.97, 0.95], np.float32)      # svetli moduli kad se gleda odozgo
 DARK_K = 0.20                                         # tamni moduli odozgo = boja materijala * ovo
 RED_K = 0.55                                          # crvena je vec tamnija, pa je manje stamvamo
 
 # ugradjeni QR (29 x 29): 1 = tamni modul
 QR_ROWS = [
-    "#######.#.##.###..#.#.#######",
-    "#.....#.###.####.#.#..#.....#",
-    "#.###.#.###..##...###.#.###.#",
-    "#.###.#...##..####..#.#.###.#",
-    "#.###.#.##.###.#..##..#.###.#",
-    "#.....#..##..##.......#.....#",
+    "#######.#.#..###..###.#######",
+    "#.....#.#.#..#..#.....#.....#",
+    "#.###.#...##....#..##.#.###.#",
+    "#.###.#.###.#.##.##.#.#.###.#",
+    "#.###.#..##...#.#..#..#.###.#",
+    "#.....#......#.#####..#.....#",
     "#######.#.#.#.#.#.#.#.#######",
-    "..........#...###.#.#........",
-    "#..######...###.##.#.#..#.###",
-    "#.#.........#.###.##...##.##.",
-    "#....##.#...#.##.#....#.#.#..",
-    "..###..####.#.#.##..#..###..#",
-    "#.###.#####.####...##.##....#",
-    "..##.#...#.#...##.....#######",
-    ".###..#.###...###..#.##...#.#",
-    ".#.###...###.##.#.#..####.#.#",
-    "#.....#..#.#...##....#...#...",
-    "###.#..#..###..#..###...#.##.",
-    "##.#####.#.#####.#.#.....#..#",
-    "####.#...#####....##.#.#.##..",
-    "####..##..##.#.###..########.",
-    "........##...#.#.##.#...##...",
-    "#######.######.#.####.#.##...",
-    "#.....#.#.##.#.#.#..#...#..#.",
-    "#.###.#.####.#..#..#######.##",
-    "#.###.#.#.....##..#.##......#",
-    "#.###.#..#.#.###.#.#...##.###",
-    "#.....#.....#...#.#......##.#",
-    "#######.####.#..#..#####.....",
+    "........###.#..###..#........",
+    "#.##.###...###.#.##...#..#.##",
+    ".......#..##.###.####.###...#",
+    "..##.###.....#..##..#.....##.",
+    "#...##....#.....#.###.......#",
+    "..#..##..#....##.#..#....##..",
+    ".###.#.###..#.#.#..#..#...###",
+    "..#####.##.#.#.######.....###",
+    "#.###...#.##..#.#....####..#.",
+    "..#..##..#....##...###..##.#.",
+    ".####...#.#...#.##..#..#.###.",
+    "#.#..##......#####..#..##.#..",
+    "........##.#########.#....#..",
+    ".####.##..#..##############..",
+    "........#.###.....#.#...#####",
+    "#######.#.....#.#####.#.##.#.",
+    "#.....#.#....##.....#...##..#",
+    "#.###.#...#....#.#..#####.##.",
+    "#.###.#.###.##.###...#.###..#",
+    "#.###.#.#.###.#.#...#..#..#.#",
+    "#.....#..##.##.##...#...##.#.",
+    "#######.##.#..#.#.#.#.##.#.#.",
 ]
 
 
@@ -80,6 +79,11 @@ QR_ROWS = [
 def smooth(x):
     x = np.clip(x, 0.0, 1.0)
     return x * x * (3.0 - 2.0 * x)
+
+
+def smootherstep(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
 
 
 def ease_out(x):
@@ -360,29 +364,15 @@ class Scene:
 
     # ---- jedan kadar -> (indeksi karaktera, boje) po celijama
     def frame(self, t, ang, prog):
-        cam = float(smooth(prog))
-        pitch = PITCH + (math.pi / 2 - PITCH) * cam
+        cam = float(smootherstep(prog))
+        pitch = PITCH + (math.pi / 2 - PITCH) * float(smooth(prog))
         gi = np.full(ROWS * COLS, -1, np.int8)
         gc = np.zeros((ROWS * COLS, 3), np.float32)
-        self._background(gi, gc, t, ang, 1.0 - 0.88 * cam, 1.0 - cam, pitch)
-        self._paper(gi, gc, cam)
+        bg_fade = float(smooth(1.0 - cam * 1.15))
+        floor_a = float(smooth(1.0 - cam * 1.45))
+        self._background(gi, gc, t, ang, 0.12 + 0.88 * bg_fade, floor_a, pitch)
         self._particles(gi, gc, t, ang, cam, pitch)
         return gi.reshape(ROWS, COLS), gc.reshape(ROWS, COLS, 3)
-
-    def _paper(self, gi, gc, cam):
-        """Svetla podloga (QR + quiet zone) koja se pojavljuje kad kamera poleti gore."""
-        fin = cam ** 3
-        if fin < 0.02:
-            return
-        n, q = self.n, self.q
-        c0 = int(round(COLS / 2 - n * self.mw / 2)) - q * self.mw
-        c1 = c0 + (n + 2 * q) * self.mw
-        r0 = int(round(ROWS / 2 - n * self.mh / 2)) - q * self.mh
-        r1 = r0 + (n + 2 * q) * self.mh
-        g2 = gi.reshape(ROWS, COLS)
-        k2 = gc.reshape(ROWS, COLS, 3)
-        g2[r0:r1, c0:c1] = SOLID
-        k2[r0:r1, c0:c1] = PALE * fin
 
     def _background(self, gi, gc, t, ang, bgf, floor_a, pitch):
         tw = 0.65 + 0.35 * np.sin(t * self.st_sp + self.st_ph)
@@ -391,7 +381,7 @@ class Scene:
         gi[idx] = np.clip((br * 7).astype(int), 0, 7)
         gc[idx] = np.clip(self.st_col * (0.55 + 0.60 * br[:, None]), 0, 1)
 
-        if floor_a > 0.02:
+        if floor_a > 0.01:
             cx, cy, _ = self.project(self.floor, ang, pitch=pitch)
             ci, ri = np.floor(cx).astype(int), np.floor(cy).astype(int)
             ok = (ci >= 0) & (ci < COLS) & (ri >= 0) & (ri < ROWS)
@@ -401,7 +391,7 @@ class Scene:
             gi[idx] = 0
             gc[idx] = (np.array([0.80, 0.84, 0.95]) * a[ok, None]).astype(np.float32)
 
-        if bgf > 0.05:
+        if bgf > 0.02:
             sr = (self.sn_r + self.sn_v * t) % ROWS
             sc = (self.sn_c + 3.0 * np.sin(t * 0.7 + self.sn_ph)) % COLS
             idx = sr.astype(int) * COLS + sc.astype(int)
@@ -414,7 +404,7 @@ class Scene:
         cx, cy, zc = self.project(self.P, ang, self.L, star, pitch, cam)
 
         # osvetljenje (kad je kamera gore, sve se izravnava u pune, ravne module)
-        fin = cam ** 3
+        fin = float(smooth(cam))
         ca, sa = math.cos(ang), math.sin(ang)
         cp, sp = math.cos(pitch), math.sin(pitch)
         nx = self.N[:, 0] * ca + self.N[:, 2] * sa
@@ -444,7 +434,7 @@ class Scene:
 
         # ispuna drveta: FILL (izvan QR-a) se rastvori, LITE (svetli moduli QR-a) ostaje i postaje svetao
         ci_fill = np.where(r1 < 0.78, (lum * 2.4).astype(int), 4 + (lum * 2.99).astype(int))
-        fadeF = float(smooth(cam * 1.7))
+        fadeF = float(smootherstep(cam * 1.45))
         keepf = np.where(K == FILL, 1.0 - fadeF, 1.0)[:, None]
         col_fill = self.C * (0.65 + 0.7 * lum * tw)[:, None] * keepf
         isfill = ((K == FILL) | (K == LITE))[:, None]
@@ -456,8 +446,9 @@ class Scene:
         vis = np.ones(len(ci), bool)
         if cam > 0.0:                                  # ispuna izvan QR-a se rastvori
             vis &= (K != FILL) | (self.rnd < 1.0 - fadeF)
-        if cam > 0.0:                                  # zvezda se rastvori cim kamera krene gore
-            vis &= ~star | (self.rnd < 1.0 - float(smooth(cam * 2.2)))
+        if cam > 0.0:                                  # zvezda se glatko rastvori kad kamera krene gore
+            fadeS = float(smootherstep(cam * 1.85))
+            vis &= ~star | (self.rnd < 1.0 - fadeS)
         g = float(ease_out(t / GROW_T))                # drvo i traka rastu od dna ka vrhu
         if g < 1.0:
             ymax = g * (STAR_Y + 3.2)
@@ -504,42 +495,58 @@ def compose(atlas, gi, gc):
 # ------------------------------------------------------------- vremenska linija
 class Cycle:
     """Drvo stoji i rotira dok ne pritisnes Space/klik. Tada se rotacija umiri tako da je QR uspravan
-    i kamera poleti iznad drveta. Ponovni klik vraca kameru sa strane."""
+    i kamera glatko poleti iznad drveta. Ponovni klik vraca kameru sa strane."""
     NEXT = {"to_qr": "qr", "to_tree": "tree"}
 
     def __init__(self):
         self.state, self.t0 = "tree", 0.0
         self.a0, self.tr0 = 0.0, 0.0            # rotacija = a0 + ROT_SPEED * (t - tr0)
         self.a_cur = self.a_end = 0.0
+        self.prog_start = 0.0
 
     def update(self, t):
         if self.state in self.NEXT and t - self.t0 >= MORPH_T:
             self.t0 += MORPH_T
             self.state = self.NEXT[self.state]
+            self.prog_start = 1.0 if self.state == "qr" else 0.0
             if self.state == "tree":
                 self.a0, self.tr0 = self.a_end + ROT_SPEED * MORPH_T * 0.5, self.t0
 
     def poke(self, t):
+        self.update(t)
         if self.state == "tree" and t > GROW_T + 0.3:
             self.a_cur = self.angle(t)
             self.a_end = self.a_cur + (-self.a_cur) % (2 * math.pi)      # sledeci pun krug = QR uspravan
+            self.prog_start = self.prog(t)
             self.state, self.t0 = "to_qr", t
-        elif self.state == "qr":
+        elif self.state in ("qr", "to_qr"):
+            self.prog_start = self.prog(t)
             self.state, self.t0 = "to_tree", t
+        elif self.state == "to_tree":
+            self.a_cur = self.angle(t)
+            self.a_end = self.a_cur + (-self.a_cur) % (2 * math.pi)
+            self.prog_start = self.prog(t)
+            self.state, self.t0 = "to_qr", t
 
     def angle(self, t):
         u = float(np.clip((t - self.t0) / MORPH_T, 0, 1))
         if self.state == "tree":
             return self.a0 + ROT_SPEED * (t - self.tr0)
         if self.state == "to_qr":
-            return self.a_cur + (self.a_end - self.a_cur) * (1 - (1 - u) ** 2)
+            return self.a_cur + (self.a_end - self.a_cur) * float(smootherstep(u))
         if self.state == "qr":
             return self.a_end
-        return self.a_end + ROT_SPEED * MORPH_T * 0.5 * float(smooth(u))
+        return self.a_end + ROT_SPEED * MORPH_T * 0.5 * float(smootherstep(u))
 
     def prog(self, t):
         u = float(np.clip((t - self.t0) / MORPH_T, 0, 1))
-        return {"tree": 0.0, "to_qr": u, "qr": 1.0, "to_tree": 1.0 - u}[self.state]
+        if self.state == "tree":
+            return 0.0
+        if self.state == "qr":
+            return 1.0
+        if self.state == "to_qr":
+            return self.prog_start + (1.0 - self.prog_start) * u
+        return self.prog_start * (1.0 - u)
 
 
 # ------------------------------------------------------------------- main
