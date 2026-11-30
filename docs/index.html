@@ -8,13 +8,10 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   body { display: flex; align-items: center; justify-content: center; }
   canvas { max-width: 100vw; max-height: 100vh; width: auto; height: auto; cursor: pointer; touch-action: manipulation; }
-  #hint { position: fixed; left: 0; right: 0; bottom: max(10px, env(safe-area-inset-bottom));
-          text-align: center; font: 12px/1.3 monospace; color: #7d8aa8; pointer-events: none; opacity: .8; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hint">klik / dodir / Space = drvo &harr; QR &nbsp;·&nbsp; P pauza &nbsp;·&nbsp; R ispočetka</div>
 <script>
 "use strict";
 // ASCII novogodisnje drvo koje JE QR kod (JS/canvas port drvo_qr.py, radi na GitHub Pages bez servera)
